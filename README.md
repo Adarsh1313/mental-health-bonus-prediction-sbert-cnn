@@ -1,73 +1,39 @@
-# Mental Health Bonus Prediction with Sentence Embeddings
+# Mental Health Bonus Prediction
 
-> Predict whether a mental health support answer receives a bonus by combining Sentence-BERT embeddings with a convolutional neural network classifier.
+*Can a model tell, from the words alone, which answers on a mental health Q&A platform people will reward?*
 
----
+> Thousands of people ask for help online and get a pile of replies. Someone has to decide which replies were actually good, and nobody can read them all.
 
-## Problem Statement
+Some answers on a mental health Q&A platform earn a bonus from the asker. I trained a small neural network on the text of 10,000 answers to predict which ones do.
 
-Teams that curate support responses need a way to rank answer quality without reviewing every message manually. A reliable classifier can help prioritize stronger responses and identify patterns associated with perceived usefulness.
+![Per-class results on the held-out test set, and training curves showing the best checkpoint at epoch 8](docs/assets/results.png)
 
-This project uses sentence-level embeddings from a pretrained transformer model and a CNN classifier to predict a binary bonus label from answer text.
+## Why I built it
 
----
+I wanted to know whether "a good support answer" leaves a fingerprint in the writing. A bonus is a rare, deliberate thank-you, so it is a cleaner signal than a vote.
 
-## Dataset
+An answer is not one idea. It is a run of sentences: acknowledge the problem, share something, suggest a step. That is why I embedded each sentence on its own and let a CNN look for patterns across neighbouring sentences, instead of squashing the whole answer into one vector.
 
-| Property | Detail |
-|----------|--------|
-| Source | Mental health question-answer dataset with LIWC-derived language features. |
-| Size | First 10,000 rows were used in the notebook. |
-| Key Features | `Answer_English`, `Received_Bonus_Yes_No`, sentence embeddings generated from the answer text. |
-| Target Variable | `Bonus`, a binary label indicating whether the answer received at least one bonus. |
+## What I found
 
----
+- **It gets about four in five answers right.** 80.8% accuracy on 1,000 answers the model never saw.
+- **Bonus answers are findable, not easy.** About 1 in 4 answers earns a bonus. The model catches 66% of them (recall), and 62% of the answers it flags really did earn one (precision). F1 is 0.64.
+- **No-bonus answers are the easy side.** F1 0.87, with 86% recall.
+- **It overfits quickly.** Training loss keeps falling while validation loss rises, so the best checkpoint (validation macro F1 0.748) comes at epoch 8 of 10.
 
-## Methodology
+Read this as a way to put likely-good answers near the top of a review queue, not as a verdict on any single answer.
 
-The workflow creates a binary target, performs an 80/10/10 stratified split, and computes Sentence-BERT embeddings for each answer using the `all-MiniLM-L6-v2` model. Each answer is represented as a padded sequence of sentence embeddings and passed into a CNN that learns local patterns over the sentence sequence.
+## How it's built
 
-Class weights are included in the loss function to account for class imbalance, and the best checkpoint is selected using validation F1 before final test evaluation.
+Python, `sentence-transformers`, PyTorch, scikit-learn, NLTK. One notebook.
 
----
+- **Each answer is split into sentences, embedded with `all-MiniLM-L6-v2`, and padded to 20 sentences.** The embeddings stay frozen.
+- **A 1D CNN** (filter widths 2, 3, 4, 50 filters each, max-pool, dropout 0.5) slides over the sentence sequence.
+- **A class-weighted loss and a stratified 80/10/10 split** handle the 74/26 imbalance. The checkpoint with the best validation macro F1 is the one that gets tested.
 
-## Results
+The reasoning behind each choice is in [DECISIONS.md](DECISIONS.md).
 
-The final CNN reached 80.8% test accuracy, which means the sentence-embedding approach generalized better than the word-level CNN baseline in the other notebook. It still performed better on the majority class than on the minority class, so the model is useful for ranking support quality but not yet ideal for balanced detection of bonus-positive answers.
-
-<!-- Metrics source: notebook cell outputs -->
-
-| Metric | Score | What It Means |
-|--------|-------|---------------|
-| Test Accuracy | 80.8% | Roughly four out of five held-out answers were classified correctly. |
-| Minority-Class F1 | 0.55 | The model captured some bonus-positive answers, but that class remained harder to predict reliably. |
-| Majority-Class F1 | 0.87 | The classifier was much stronger at recognizing answers that did not receive a bonus. |
-| Best Validation F1 | 0.7480 | The strongest checkpoint achieved its best balance on validation data before final testing. |
-
----
-
-## Key Findings
-
-- Sentence-level transformer embeddings improved overall accuracy relative to the earlier word-level CNN notebook.
-- Performance remained asymmetric across classes, with the minority bonus class still harder to predict.
-- Weighted training and checkpoint selection by validation F1 helped stabilize model selection under imbalance.
-
----
-
-## Tech Stack
-
-| Tool | Purpose |
-|------|---------|
-| Python 3.x | Core analysis language |
-| pandas | Data loading and preprocessing |
-| sentence-transformers | Sentence-BERT embedding generation |
-| PyTorch | CNN model definition and training |
-| scikit-learn | Data splitting, class weights, and evaluation |
-| NLTK | Sentence tokenization support |
-
----
-
-## How to Run
+## Run it yourself
 
 ```bash
 git clone https://github.com/Adarsh1313/mental-health-bonus-prediction-sbert-cnn
@@ -76,10 +42,26 @@ pip install -r requirements.txt
 jupyter notebook bonus_prediction_sbert_cnn.ipynb
 ```
 
+The 10,000-row dataset is not in the repo. The 1,000-row `mental_health_qa_liwc_sample_1000.csv` is, so to try the notebook, skip the Google Drive cell and set `DATA_PATH = "mental_health_qa_liwc_sample_1000.csv"`. Numbers will differ from the ones above, since the sample is a tenth of the data. It runs on CPU, and a GPU is used if there is one.
+
+<details>
+<summary>Data and notebook details</summary>
+
+- **Target:** `Bonus = 1` when `Received_Bonus_Yes_No >= 1`, else 0. Train split is 5,914 no-bonus and 2,086 bonus answers.
+- **Input:** `Answer_English` only. The CSV also has LIWC language features and vote counts, which the model does not use.
+- **Split:** 8,000 train, 1,000 validation, 1,000 test, `random_state=42`.
+- **Training:** Adam, learning rate 1e-3, batch size 32, 10 epochs, about a second per epoch on a GPU.
+- **Output:** the best weights are saved to `best-model.pt` (git-ignored).
+- The notebook was run on Google Colab, so the first cells install packages and mount Drive.
+
+</details>
+
+## Where it's going
+
+- Tune the decision threshold for the bonus class, to trade precision against recall.
+- Compare against a plain logistic regression on the same embeddings, to see what the CNN adds.
+- Turn the notebook into a script that saves its model and metrics.
+
 ---
 
-## Future Scope
-
-- Calibrate prediction thresholds specifically for the minority bonus class.
-- Compare the CNN against lighter linear baselines on the same sentence embeddings.
-- Convert the notebook workflow into a scripted training pipeline with saved artifacts and reproducible runs.
+Built to find out whether kindness and usefulness show up in the way people write.
